@@ -1,0 +1,169 @@
+#include <SPI.h>        // Allows ESP32 to communicate using SPI (used by RFID)
+#include <MFRC522.h>   // Library for RC522 RFID readers
+ 
+// -----------------------------
+// Define SS (SDA) pins for each reader (must be different)
+// -----------------------------
+#define SS_ER 5         // ER reader connected to GPIO 5
+#define SS_ICU 17       // ICU reader connected to GPIO 17
+#define SS_STORAGE 16   // Storage reader connected to GPIO 16
+ 
+#define RST_PIN 4       // Reset pin (shared by all readers)
+ 
+// -----------------------------
+// Create RFID reader objects
+// Each object represents a physical reader
+// -----------------------------
+MFRC522 rfidER(SS_ER, RST_PIN);
+MFRC522 rfidICU(SS_ICU, RST_PIN);
+MFRC522 rfidStorage(SS_STORAGE, RST_PIN);
+ 
+// -----------------------------
+// Store last scanned UID per reader
+// This prevents spam while a tag is sitting on the reader
+// -----------------------------
+String lastUID_ER = "";
+String lastUID_ICU = "";
+String lastUID_STORAGE = "";
+ 
+void setup() {
+  Serial.begin(115200);  // Start serial communication (for debugging/output)
+ 
+  // -----------------------------
+  // Start SPI communication
+  // SCK = 18, MISO = 19, MOSI = 23
+  // -----------------------------
+  SPI.begin(18, 19, 23);
+ 
+  // -----------------------------
+  // Set SS pins as outputs (we control them manually)
+  // -----------------------------
+  pinMode(SS_ER, OUTPUT);
+  pinMode(SS_ICU, OUTPUT);
+  pinMode(SS_STORAGE, OUTPUT);
+ 
+  // -----------------------------
+  // Disable all readers initially (HIGH = off for SS)
+  // -----------------------------
+  digitalWrite(SS_ER, HIGH);
+  digitalWrite(SS_ICU, HIGH);
+  digitalWrite(SS_STORAGE, HIGH);
+ 
+  // -----------------------------
+  // Initialize each RFID reader
+  // -----------------------------
+  rfidER.PCD_Init();
+  rfidICU.PCD_Init();
+  rfidStorage.PCD_Init();
+ 
+  Serial.println("=== RFID SYSTEM (FINAL VERSION) ===");
+}
+ 
+void loop() {
+  // -----------------------------
+  // Check each reader one at a time
+  // This avoids SPI conflicts between readers
+  // -----------------------------
+  checkReader(rfidER, SS_ER, "ER Zone", lastUID_ER);
+  delay(50);  // Small delay for stability
+ 
+  checkReader(rfidICU, SS_ICU, "ICU Zone", lastUID_ICU);
+  delay(50);
+ 
+  checkReader(rfidStorage, SS_STORAGE, "Storage Zone", lastUID_STORAGE);
+  delay(50);
+}
+ 
+// -----------------------------
+// Function to handle reading from ONE reader
+// -----------------------------
+void checkReader(MFRC522 &rfid, int ssPin, String zoneName, String &lastUID) {
+ 
+  // -----------------------------
+  // Activate this reader (LOW = enabled)
+  // -----------------------------
+  digitalWrite(ssPin, LOW);
+ 
+  // -----------------------------
+  // If NO tag is present:
+  // Reset lastUID so the same tag can be read again later
+  // -----------------------------
+  if (!rfid.PICC_IsNewCardPresent()) {
+    lastUID = "";  // allows re-entry detection
+    digitalWrite(ssPin, HIGH);  // turn reader off
+    return;
+  }
+ 
+  // -----------------------------
+  // Try to read the tag
+  // -----------------------------
+  if (!rfid.PICC_ReadCardSerial()) {
+    digitalWrite(ssPin, HIGH);
+    return;
+  }
+ 
+  // -----------------------------
+  // Convert UID (byte array) into a readable HEX string
+  // -----------------------------
+  String uid = "";
+ 
+  for (byte i = 0; i < rfid.uid.size; i++) {
+    // Add leading zero if needed (for clean formatting)
+    if (rfid.uid.uidByte[i] < 0x10) uid += "0";
+ 
+    // Convert each byte to HEX and add to string
+    uid += String(rfid.uid.uidByte[i], HEX);
+  }
+ 
+  uid.toUpperCase();  // Make all letters uppercase for consistency
+ 
+  // -----------------------------
+  // Prevent repeated reads while tag is still on reader
+  // -----------------------------
+  if (uid == lastUID) {
+    digitalWrite(ssPin, HIGH);
+    return;
+  }
+ 
+  // Save this UID as last read
+  lastUID = uid;
+ 
+  // -----------------------------
+  // Identify which asset this tag represents
+  // -----------------------------
+  String assetName = "Unknown";
+ 
+  if (uid == "C3A2EBFD") {
+    assetName = "Heart Monitor";
+  }
+  else if (uid == "532D2AF5") {
+    assetName = "IV Pump";
+  }
+ 
+  // -----------------------------
+  // Print information (ZONE → ASSET → UID)
+  // -----------------------------
+  Serial.println("----------------------------");
+ 
+  Serial.print("Zone: ");
+  Serial.println(zoneName);
+ 
+  Serial.print("Asset: ");
+  Serial.println(assetName);   //shows asset name
+ 
+  Serial.print("UID: ");
+  Serial.println(uid);
+ 
+  Serial.println("----------------------------");
+ 
+  // -----------------------------
+  // Stop communication with tag (important cleanup)
+  // -----------------------------
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+ 
+  // -----------------------------
+  // Deactivate reader (HIGH = off)
+  // -----------------------------
+  digitalWrite(ssPin, HIGH);
+}
